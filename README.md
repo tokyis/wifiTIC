@@ -253,6 +253,8 @@ Dans **Paramètres → Appareils et services → Ajouter une intégration → Wi
 
 L'assistant teste l'API `/rest/teleinfo` et identifie le compteur pour éviter les doublons. Les identifiants REST ne sont **pas nécessairement** ceux du broker MQTT.
 
+Pour changer plus tard l'adresse, les identifiants ou le topic MQTT, utiliser **Reconfigurer** dans le menu de l'intégration : les entités et leur historique sont conservés. Le module doit rester relié au même compteur.
+
 L'intégration attend l'arrivée des données MQTT et retente son abonnement si MQTT n'est pas encore disponible. Les données REST restent accessibles indépendamment.
 
 ### 5. Actualisation et historique
