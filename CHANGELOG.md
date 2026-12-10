@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- Carte, compteurs triphasés : le dépassement signalé par la jauge de soutirage est celui de la phase la plus chargée, et un anneau numéroté par phase montre la charge de chacune.
 - Carte : la jauge de soutirage est graduée d'après la puissance souscrite (jusqu'à 150 %) au lieu d'un maximum fixe de 6 000 W, avec un repère, une zone de dépassement toléré jusqu'à 130 % et une zone de coupure possible au-delà.
 - **Puissance soutirée mesurée** (W) et **facteur de puissance**, calculés à partir de la progression de l'index d'énergie sur 2 minutes, en complément de la puissance estimée (`VA × 0,95`).
 - **Utilisation de la puissance souscrite** (%) sur les compteurs triphasés : charge de la phase la plus chargée par rapport à sa part de l'abonnement, avec la zone (normale, dépassement toléré jusqu'à 130 %, coupure possible au-delà). Activé par défaut.
