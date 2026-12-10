@@ -16,6 +16,8 @@ from custom_components.wifitic.phases import (
     mean_voltage,
     phase_imbalance,
     phase_values,
+    phase_usages,
+    subscription_usage_detail,
     total_apparent_power,
 )
 
@@ -220,3 +222,65 @@ async def test_no_imbalance_sensor_on_single_phase(
 ) -> None:
     await publish(hass, MONO_STANDARD)
     assert phase_entity_id(hass, init_integration, "phase_imbalance") is None
+
+
+# ------------------------------------------------------- subscription usage
+
+
+def with_phase_power(data: dict, *watts: int) -> dict:
+    result = json.loads(json.dumps(data))
+    result["consumption"]["phases"] = [{"app": va, "iinst": round(va / 230)} for va in watts]
+    return result
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        # 9 kVA three-phase: 3 kVA per phase; L3 at 586 VA.
+        (TRI_STANDARD, (19.5, 3, "apparent_power")),
+        # Historic: 3 A on L2 against 15 A (9 kVA / 3 on a 200 V basis), in VA at 230 V.
+        (TRI_HISTORIC, (23, 2, "current")),
+        (MONO_STANDARD, None),
+        ({"counter": {"type": 2}, "consumption": {"phases": [{"app": 500}] * 3}}, None),  # no subscription
+    ],
+    ids=["standard", "historic", "single-phase", "no-subscription"],
+)
+def test_subscription_usage(data, expected) -> None:
+    assert subscription_usage_detail(data) == expected
+
+
+@pytest.mark.parametrize(
+    ("watts", "value", "zone"),
+    [
+        ((404, 561, 586), "19.5", "normal"),
+        ((404, 561, 3500), "116.7", "tolerated"),  # over 3 kVA, under 130 %
+        ((404, 561, 4200), "140", "cut_possible"),  # the meter may cut
+    ],
+)
+async def test_subscription_usage_sensor(
+    hass: HomeAssistant, init_integration: MockConfigEntry, watts: tuple, value: str, zone: str
+) -> None:
+    """The most loaded phase against its third of the subscription, whatever the total."""
+    await publish(hass, with_phase_power(TRI_STANDARD, *watts))
+    state = hass.states.get(phase_entity_id(hass, init_integration, "subscription_usage"))
+    assert state.state == value
+    assert state.attributes["zone"] == zone
+    assert state.attributes["phase"] == 3
+    assert state.attributes["phases_usage"][2] == float(value)
+    assert len(state.attributes["phases_usage"]) == 3
+    assert state.attributes["tolerated_usage"] == 130
+
+
+@pytest.mark.parametrize("rest_teleinfo", [MONO_STANDARD])
+async def test_no_subscription_usage_on_single_phase(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict
+) -> None:
+    await publish(hass, MONO_STANDARD)
+    assert phase_entity_id(hass, init_integration, "subscription_usage") is None
+
+
+def test_phase_usages() -> None:
+    """Each phase against a third of 9 kVA; historic mode from the current."""
+    assert phase_usages(TRI_STANDARD) == ([13.5, 18.7, 19.5], "apparent_power")
+    assert phase_usages(TRI_HISTORIC) == ([15.3, 23, 15.3], "current")
+    assert phase_usages(MONO_STANDARD) is None

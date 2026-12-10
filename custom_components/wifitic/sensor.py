@@ -12,7 +12,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .entity import WiFiTICEntity
 from .const import DATA_MQTT, DATA_COORDINATOR
-from .phases import imbalance_basis, is_three_phase, max_current, mean_voltage, phase_count, phase_imbalance, phase_value, total_apparent_power
+from .phases import TOLERATED_USAGE, imbalance_basis, is_three_phase, phase_usages, max_current, mean_voltage, phase_count, phase_imbalance, phase_value, subscription_usage, subscription_usage_detail, total_apparent_power
 
 @dataclass(frozen=True)
 class Desc:
@@ -93,12 +93,17 @@ def phase_descs(data) -> list[Desc]:
     if imbalance_basis(data) is not None:
         descs.append(Desc("phase_imbalance", "Déséquilibre entre phases", phase_imbalance,
                           PERCENTAGE, None, SensorStateClass.MEASUREMENT))
+    # Each phase is limited to its share of the subscription: the most
+    # loaded one is what trips the meter, whatever the total.
+    if subscription_usage(data) is not None:
+        descs.append(Desc("subscription_usage", "Utilisation de la puissance souscrite", subscription_usage,
+                          PERCENTAGE, None, SensorStateClass.MEASUREMENT))
     return descs
 
 
 def is_mqtt_only(key: str) -> bool:
     """Live values read from MQTT only, never from the 5-minute REST poll."""
-    return key in MQTT_ONLY_KEYS or key.startswith("index_") or key == "phase_imbalance" or PHASE_KEY.search(key) is not None
+    return key in MQTT_ONLY_KEYS or key.startswith("index_") or key in ("phase_imbalance", "subscription_usage") or PHASE_KEY.search(key) is not None
 
 
 DESCS = [
@@ -190,6 +195,7 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
             "subscribed_power": "mdi:home-lightning-bolt-outline",
             "cutoff_power": "mdi:alert-outline",
             "phase_imbalance": "mdi:scale-unbalanced",
+            "subscription_usage": "mdi:gauge",
         }
         return icons.get(PHASE_KEY.sub("", self.d.key))
 
@@ -199,6 +205,15 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
             value = self.native_value
             return {"raw_supplier_code": value, "linky_tic_field": "NJOURF" if self.d.key == "supplier_today" else "NJOURF+1", "interpretation": f"Profil {value}" if value is not None else "Profil indisponible"}
         attributes = {}
+        if self.d.key == "subscription_usage" and (detail := subscription_usage_detail(self._mqtt.data)):
+            usage, phase, basis = detail
+            attributes |= {
+                "phase": phase,
+                "phases_usage": phase_usages(self._mqtt.data)[0],
+                "basis": basis,
+                "tolerated_usage": TOLERATED_USAGE,
+                "zone": "normal" if usage <= 100 else "tolerated" if usage <= TOLERATED_USAGE else "cut_possible",
+            }
         if self.d.key == "phase_imbalance":
             basis = imbalance_basis(self._mqtt.data)
             attributes["basis"] = {"app": "apparent_power", "iinst": "current"}.get(basis)

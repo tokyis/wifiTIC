@@ -298,11 +298,20 @@ L'intégration ajoute aussi, pour les compteurs triphasés uniquement :
 | Capteur | Source | Particularité |
 | --- | --- | --- |
 | Déséquilibre entre phases | Calcul | %, écart maximal d'une phase à la moyenne ; activé par défaut |
+| Utilisation de la puissance souscrite | Calcul | %, phase la plus chargée par rapport à sa part de l'abonnement ; activé par défaut |
 | Puissance apparente phase 1 à 3 | MQTT `consumption.phases[n].app` | VA ; mode standard uniquement ; désactivés par défaut |
 | Intensité phase 1 à 3 | MQTT `consumption.phases[n].iinst` | A ; désactivés par défaut |
 | Tension phase 1 à 3 | MQTT `counter.phases[n].voltage` | V ; mode standard uniquement ; désactivés par défaut |
 
 Le **déséquilibre** est calculé sur la puissance apparente par phase quand le compteur la transmet (mode standard), sinon sur l'intensité (mode historique), ce qu'indique l'attribut `basis`. L'intensité étant transmise en ampères entiers, ce calcul est grossier à faible charge : 2 A contre 3 A donne déjà un écart important.
+
+L'**utilisation de la puissance souscrite** compare la phase la plus chargée à sa part de l'abonnement (le tiers de la puissance souscrite : 3 kVA par phase pour 9 kVA), car le compteur surveille chaque phase séparément. Une seule phase surchargée suffit donc à provoquer une coupure, même si le total reste sous l'abonnement. Ses attributs indiquent la phase concernée (`phase`), l'utilisation de chaque phase (`phases_usage`) et la zone (`zone`) :
+
+- `normal` : jusqu'à 100 % ;
+- `tolerated` : de 100 à 130 %, dépassement que le compteur tolère sans couper ;
+- `cut_possible` : au-delà de 130 %, le compteur peut couper, d'autant plus vite que le dépassement est important.
+
+En mode historique, faute de puissance par phase, le calcul utilise l'intensité de la phase et l'intensité souscrite (attribut `basis`).
 
 Les capteurs par phase sont **désactivés par défaut** car ils sont mis à jour environ chaque seconde : les activer dans **Paramètres → Appareils et services → WiFiTIC → Entités** pour suivre l'équilibre des phases.
 

@@ -123,3 +123,53 @@ def phase_imbalance(data: Any) -> int | float | None:
     if mean == 0:
         return 0
     return _round(max(abs(value - mean) for value in values) / mean * 100)
+
+
+# The Linky tolerates up to 130 % of the subscription without ever cutting;
+# above, it cuts after a delay that shrinks as the overload grows. On a
+# three-phase meter each phase is checked against its share of the
+# subscription (subscription / 3).
+TOLERATED_USAGE = 130
+NOMINAL_VOLTAGE = 230
+# In historic TIC mode the subscription is sent as a current per phase
+# (isous), derived from the subscribed power on a 200 V basis: 6 kVA gives
+# 30 A single-phase, 9 kVA gives 15 A per phase on three-phase.
+ISOUS_VOLTAGE = 200
+
+
+def phase_usages(data: Any) -> tuple[list[int | float], str] | None:
+    """Each phase as a percentage of its share of the subscription, and the basis.
+
+    In apparent power, as the meter checks it. Standard mode: phase VA /
+    (psous / 3). Historic mode, without per-phase power or psous: phase
+    current x 230 V / (isous x 200 V). Three-phase meters only.
+    """
+    if not is_three_phase(data):
+        return None
+    counter = data.get("counter") if isinstance(data, dict) else None
+    counter = counter if isinstance(counter, dict) else {}
+    psous = _number(counter.get("psous"))
+    app = phase_values(data, "app")
+    if psous and psous > 0 and app:
+        share = psous * 1000 / len(app)
+        return [_round(va / share * 100) for va in app], "apparent_power"
+    isous = _number(counter.get("isous"))
+    current = phase_values(data, "iinst")
+    if isous and isous > 0 and current:
+        return [_round(i * NOMINAL_VOLTAGE / (isous * ISOUS_VOLTAGE) * 100) for i in current], "current"
+    return None
+
+
+def subscription_usage_detail(data: Any) -> tuple[int | float, int, str] | None:
+    """(usage %, most loaded phase 1-3, basis) on a three-phase meter."""
+    usages = phase_usages(data)
+    if usages is None:
+        return None
+    values, basis = usages
+    worst = max(range(len(values)), key=lambda i: values[i])
+    return values[worst], worst + 1, basis
+
+
+def subscription_usage(data: Any) -> int | float | None:
+    detail = subscription_usage_detail(data)
+    return detail[0] if detail else None
