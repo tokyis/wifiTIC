@@ -1,5 +1,9 @@
 # Historique des versions
 
+## Non publiée
+
+- Ajout d'une suite de tests (`pytest-homeassistant`) et de son exécution en intégration continue.
+
 ## 0.0.1 — 2026-10-13
 
 - Première version destinée à publication.
