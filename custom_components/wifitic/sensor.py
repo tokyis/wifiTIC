@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import date
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.core import callback
@@ -178,6 +178,11 @@ class ContractRESTSensor(RESTSensor):
         return {"contract_code": path("counter", "contract")(data)}
 
 
+def _today() -> str:
+    """Current date in Home Assistant's time zone, not the process time zone."""
+    return dt_util.now().date().isoformat()
+
+
 def consumption_total(data: dict):
     """Total of all tariff indexes, in Wh; never assume missing indexes are zero.
 
@@ -227,7 +232,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
         self._shape = None
         self._total = 0
         self._last_index = None
-        self._day = date.today().isoformat()
+        self._day = _today()
         self._has_sample = False
 
     @property
@@ -255,7 +260,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
                 baseline = attrs.get("counter_baseline_wh")
                 self._last_index = int(baseline) if baseline is not None else None
                 previous_day = attrs.get("counter_day")
-                if previous_day == date.today().isoformat() and old.state not in (
+                if previous_day == _today() and old.state not in (
                     "unknown", "unavailable"
                 ):
                     self._total = max(0, int(float(old.state)))
@@ -263,7 +268,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
                 else:
                     # Restored from an earlier day: the old baseline would put
                     # the energy used while HA was stopped into today's total.
-                    self._day = date.today().isoformat()
+                    self._day = _today()
                     self._total = 0
                     self._has_sample = False
                     self._last_index = None
@@ -277,7 +282,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
 
     @callback
     def _on_midnight(self, _now):
-        self._day = date.today().isoformat()
+        self._day = _today()
         self._total = 0
         # Retain last index so the first MQTT message after midnight counts.
         self.async_write_ha_state()
@@ -294,7 +299,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
         shape = self._shape_fn(self._mqtt.data) if self._shape_fn else None
         shape_changed = self._shape is not None and shape != self._shape
         self._shape = shape
-        today = date.today().isoformat()
+        today = _today()
         if self._day != today:
             # No midnight callback (e.g. HA was stopped): avoid carrying
             # unobserved consumption from the previous day into today.

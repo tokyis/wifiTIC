@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
@@ -97,3 +98,27 @@ async def test_restore_from_previous_day_ignores_old_baseline(
 
     await publish(hass, with_counters(mqtt_teleinfo, 5200))
     assert hass.states.get(registry_entry.entity_id).state == "200"
+
+
+@pytest.mark.freeze_time("2026-12-09T23:30:00+00:00")
+async def test_day_follows_home_assistant_time_zone(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mqtt_teleinfo: dict,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The day changes at local midnight, not at the process (UTC) midnight."""
+    # 23:30 UTC is already 00:30 on 10 December in Paris.
+    await hass.config.async_set_time_zone("Europe/Paris")
+    await setup_entry(hass, config_entry)
+    daily = entity_id(hass, config_entry, "consumption_today")
+
+    await publish(hass, with_counters(mqtt_teleinfo, 1000))
+    await publish(hass, with_counters(mqtt_teleinfo, 1100))
+    assert hass.states.get(daily).state == "100"
+    assert hass.states.get(daily).attributes["counter_day"] == "2026-12-10"
+
+    # UTC midnight (01:05 in Paris): still the same local day.
+    freezer.move_to("2026-12-10T00:05:00+00:00")
+    await publish(hass, with_counters(mqtt_teleinfo, 1150))
+    assert hass.states.get(daily).state == "150"

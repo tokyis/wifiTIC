@@ -6,6 +6,7 @@
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
 - Les capteurs d'énergie du jour utilisent la classe d'état `total_increasing` : la remise à zéro de minuit n'est plus enregistrée comme une énergie négative dans les statistiques long terme.
 - Après un redémarrage à cheval sur minuit, la consommation de la veille n'est plus attribuée au jour courant.
+- Le changement de jour suit le fuseau horaire de Home Assistant et non celui du système (conteneurs en UTC).
 - Les messages MQTT JSON qui ne sont pas des objets sont ignorés au lieu de provoquer des erreurs.
 - Déclaration de `mqtt` dans `after_dependencies` du manifeste.
 - Ajout d'une suite de tests (`pytest-homeassistant`) et de son exécution en intégration continue.
