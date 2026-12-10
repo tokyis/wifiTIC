@@ -219,7 +219,9 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
         self._attr_name = name
         self._attr_native_unit_of_measurement = UnitOfEnergy.WATT_HOUR
         self._attr_device_class = SensorDeviceClass.ENERGY
-        self._attr_state_class = SensorStateClass.TOTAL
+        # Daily reset to 0 must be seen as a new cycle by long-term statistics;
+        # with TOTAL and no last_reset, the drop would be recorded as negative.
+        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
         self._index_fn = index_fn
         self._shape_fn = shape_fn
         self._shape = None

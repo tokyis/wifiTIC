@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pytest
+from homeassistant.components.sensor import SensorStateClass
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -38,7 +39,10 @@ async def test_single_index_contract(
     assert hass.states.get(daily).state == "0"
 
     await publish(hass, with_counters(mqtt_teleinfo, 43414623))
-    assert hass.states.get(daily).state == "500"
+    state = hass.states.get(daily)
+    assert state.state == "500"
+    # Midnight reset must be a new cycle for statistics, not negative energy.
+    assert state.attributes["state_class"] == SensorStateClass.TOTAL_INCREASING
 
 
 async def test_index_count_change_starts_new_baseline(
