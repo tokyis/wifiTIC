@@ -1,9 +1,21 @@
 """REST history: mapping REST series to the native index sensors."""
 from __future__ import annotations
 
-import pytest
+import json
+from pathlib import Path
 
+import pytest
+from homeassistant.components.recorder.models import StatisticData, StatisticMeanType, StatisticMetaData
+from homeassistant.components.recorder.statistics import async_import_statistics
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+from custom_components.wifitic.const import DOMAIN
 from custom_components.wifitic.history import _native_target_key
+
+from .conftest import entity_id, publish, setup_entry, with_counters
 
 
 @pytest.mark.parametrize(
@@ -21,3 +33,95 @@ from custom_components.wifitic.history import _native_target_key
 def test_zen_flex_labels(label: str, key: str) -> None:
     """Accented labels match too: "sobriété" used to be read as "sobri t"."""
     assert _native_target_key(label) == key
+
+
+@pytest.mark.parametrize(
+    ("label", "periods", "key"),
+    [
+        ("Toutes heures", ["Toutes heures"], "index_1"),  # Base
+        ("Heures pleines", ["Heures creuses", "Heures pleines"], "index_2"),  # HP/HC
+        ("Index 7", [f"Index {n}" for n in range(1, 11)], "index_7"),  # custom contract
+        ("Heures Creuses", ["heures creuses", "Heures pleines"], "index_1"),  # case, accents
+        ("Toutes heures", ["Heures creuses", "Heures pleines"], None),  # day from an older contract
+        ("Heures creuses", ["Heures creuses", "Heures creuses"], None),  # ambiguous
+        ("Toutes heures", None, None),  # firmware without /rest/teleinfo/periods
+        ("Heures creuses sobriété", None, "index_3"),  # Zen Flex fallback still works
+        ("Production", ["Toutes heures"], "production_index"),
+    ],
+)
+def test_contract_period_labels(label: str, periods, key) -> None:
+    """Series map to the index sensor named after the same period."""
+    assert _native_target_key(label, periods) == key
+
+
+# ------------------------------------------------------------ services
+
+HISTORY_DAY = "2026-12-08"
+
+
+@pytest.fixture
+def history_rest(mock_rest):
+    """One completed day of Base history: 1000 W for 24 h."""
+    mock_rest.get(
+        "http://wifitic.test/rest/data/2026/342",
+        json=json.loads((Path(__file__).parent / "fixtures" / "rest_data_day_base_synthetic.json").read_text()),
+    )
+    return mock_rest
+
+
+@pytest.fixture
+async def base_meter(hass: HomeAssistant, history_rest, config_entry: MockConfigEntry, mqtt_teleinfo: dict):
+    """A Base-contract meter whose index sensor has a state."""
+    await hass.config.async_set_time_zone("Europe/Paris")
+    await setup_entry(hass, config_entry)
+    await publish(hass, with_counters(mqtt_teleinfo, 43414118))
+    return config_entry
+
+
+@pytest.mark.freeze_time("2026-12-10T12:00:00+01:00")
+async def test_preview_matches_base_series(hass: HomeAssistant, base_meter: MockConfigEntry) -> None:
+    response = await hass.services.async_call(
+        DOMAIN, "preview_history", {"start_date": HISTORY_DAY, "end_date": HISTORY_DAY},
+        blocking=True, return_response=True,
+    )
+    assert response["contract_periods"] == ["Toutes heures"]
+    [series] = response["historical_series"]
+    assert series["source"] == "Toutes heures"
+    assert series["mapping"] == "matched"
+    assert series["target_entity_id"] == entity_id(hass, base_meter, "index_1")
+
+
+async def import_native_rows(hass: HomeAssistant, statistic_id: str, rows: list[tuple[str, float, float]]) -> None:
+    """Hourly statistics as the recorder would have compiled them from the sensor."""
+    async_import_statistics(
+        hass,
+        StatisticMetaData(
+            mean_type=StatisticMeanType.NONE, has_sum=True, name=None, source="recorder",
+            statistic_id=statistic_id, unit_class="energy", unit_of_measurement="Wh",
+        ),
+        [StatisticData(start=dt_util.parse_datetime(start), state=state, sum=total) for start, state, total in rows],
+    )
+    await async_wait_recording_done(hass)
+
+
+@pytest.mark.freeze_time("2026-12-10T12:00:00+01:00")
+async def test_merge_dry_run_on_base(hass: HomeAssistant, base_meter: MockConfigEntry) -> None:
+    """The Base series is prepared for the index sensor; nothing is written."""
+    index = entity_id(hass, base_meter, "index_1")
+    # Native history starts at midnight on 9 December.
+    await import_native_rows(hass, index, [
+        ("2026-12-09T00:00:00+01:00", 43_400_000, 0),
+        ("2026-12-09T01:00:00+01:00", 43_401_000, 1_000),
+    ])
+
+    response = await hass.services.async_call(
+        DOMAIN, "merge_native_energy_history", {"start_date": HISTORY_DAY, "end_date": HISTORY_DAY},
+        blocking=True, return_response=True,
+    )
+    assert response["dry_run"] is True
+    [tariff] = response["tariffs"]
+    assert tariff["tariff"] == "Toutes heures"
+    assert tariff["statistic_id"] == index
+    assert tariff["status"] == "ready"
+    # 1000 W from 00:00 to 23:50: the last sample is not extrapolated.
+    assert tariff["historical_wh"] == pytest.approx(23_833.33, abs=0.01)

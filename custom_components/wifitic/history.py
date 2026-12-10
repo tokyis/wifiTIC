@@ -12,6 +12,8 @@ from homeassistant.components.recorder.models import StatisticData, StatisticMet
 from homeassistant.const import UnitOfEnergy
 from homeassistant.components.recorder import get_instance
 
+from .api import WiFiTICApiError
+
 _LOGGER = logging.getLogger(__name__)
 LOCAL_TZ = ZoneInfo("Europe/Paris")
 
@@ -220,8 +222,6 @@ async def import_history(hass, api, entry_id: str, start: date, end: date):
     }
 
 # REST labels are deliberately mapped by name, never by series position.
-# The last two labels are retained for backwards compatibility with old
-# Zen Flex entity IDs ("pointe").
 def _normalize_label(name: str) -> str:
     """Lowercase ASCII words: "Heures creuses sobriété" -> "heures creuses sobriete".
 
@@ -233,8 +233,53 @@ def _normalize_label(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", stripped).strip()
 
 
-def _native_target_key(name: str) -> str | None:
+def _period_keys(periods) -> dict[str, str]:
+    """Normalized period label -> index sensor key, from the contract's periods.
+
+    The index sensors are created and named from the same list, in order, so
+    period n feeds index_n. Labels are matched, never positions: a day
+    recorded under another contract has other labels and is left out instead
+    of being merged into the wrong index. A label listed twice is ambiguous
+    and left out too.
+    """
+    keys, duplicates = {}, set()
+    for position, label in enumerate(periods or []):
+        normalized = _normalize_label(label) if isinstance(label, str) else ""
+        if not normalized:
+            continue
+        if normalized in keys:
+            duplicates.add(normalized)
+        keys[normalized] = f"index_{position + 1}"
+    for normalized in duplicates:
+        del keys[normalized]
+    return keys
+
+
+async def _contract_periods(api) -> list[str] | None:
+    """Period labels of the current contract, or None if the module has none.
+
+    /rest/teleinfo/periods exists since API 1.4.1; older firmware falls back
+    to the fixed Zen Flex labels.
+    """
+    try:
+        payload = await api.periods()
+    except WiFiTICApiError as err:
+        _LOGGER.debug("WiFiTIC tariff periods unavailable: %s", err)
+        return None
+    periods = payload.get("periods") if isinstance(payload, dict) else None
+    return [label for label in periods if isinstance(label, str)] if isinstance(periods, list) else None
+
+
+def _native_target_key(name: str, periods=None) -> str | None:
+    """Native sensor key for a REST history series, or None if unknown.
+
+    The contract's own periods come first; the fixed labels below cover Zen
+    Flex on firmware without /rest/teleinfo/periods, the legacy "pointe"
+    labels, and production.
+    """
     normalized = _normalize_label(name)
+    if (key := _period_keys(periods).get(normalized)) is not None:
+        return key
     aliases = {
         "heures creuses jour normal": "index_1",
         "heures pleines jour normal": "index_2",
@@ -369,6 +414,7 @@ async def preview_history(hass, api, entry_id: str, start: date, end: date):
         raise ValueError("Preview a maximum of 367 days")
 
     points, loaded = await _fetch_days(api, start, end)
+    periods = await _contract_periods(api)
     registry = er.async_get(hass)
     available = []
     entities_by_key = {}
@@ -397,7 +443,7 @@ async def preview_history(hass, api, entry_id: str, start: date, end: date):
     series = []
     for name, samples in sorted(points.items()):
         hours = _hourly_energy(samples)
-        target_key = _native_target_key(name)
+        target_key = _native_target_key(name, periods)
         target = entities_by_key.get(target_key) if target_key else None
         record = {
             "source": name,
@@ -483,6 +529,7 @@ async def preview_history(hass, api, entry_id: str, start: date, end: date):
         "start_date": start.isoformat(),
         "end_date": end.isoformat(),
         "days_loaded": loaded,
+        "contract_periods": periods,
         "available_mqtt_entities": available,
         "historical_series": series,
         "migration_ready": False,
@@ -507,13 +554,14 @@ async def merge_native_consumption_history(hass, api, entry_id: str, start: date
     if start > end or end >= datetime.now(LOCAL_TZ).date() or (end-start).days > 366:
         raise ValueError("Choose completed dates (maximum 367 days)")
     points, days = await _fetch_days(api, start, end)
+    periods = await _contract_periods(api)
     registry = er.async_get(hass)
     entity_by_key = {e.unique_id.removeprefix(entry_id + "_"): e.entity_id
                      for e in er.async_entries_for_config_entry(registry, entry_id)
                      if e.domain == "sensor" and (e.unique_id.startswith(entry_id + "_index_") or e.unique_id == entry_id + "_production_index")}
     by_key = {}
     for label, samples in points.items():
-        key = _native_target_key(label)
+        key = _native_target_key(label, periods)
         if key is None or (key == "production_index" and not include_injection) or (key.startswith("index_") and not include_consumption):
             continue
         if key in by_key:
@@ -606,7 +654,7 @@ async def merge_native_consumption_history(hass, api, entry_id: str, start: date
                        "expected_first_native_sum_after_wh": round(first_sum+total_wh, 6),
                        "excluded_rest_hours_after_boundary": len(overlap)})
     summary = {"dry_run": not confirm_write, "native_modified": False,
-               "days_loaded": days, "tariffs": result,
+               "days_loaded": days, "contract_periods": periods, "tariffs": result,
                "tariffs_ready": len(prepared),
                "historical_wh_total": round(sum(p[2] for p in prepared), 6),
                "include_injection": include_injection, "include_consumption": include_consumption}
