@@ -3,6 +3,7 @@
 ## Non publiée
 
 - Les messages MQTT JSON qui ne sont pas des objets sont ignorés au lieu de provoquer des erreurs.
+- Déclaration de `mqtt` dans `after_dependencies` du manifeste.
 - Ajout d'une suite de tests (`pytest-homeassistant`) et de son exécution en intégration continue.
 
 ## 0.0.1 — 2026-10-13
