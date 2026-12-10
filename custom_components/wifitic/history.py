@@ -7,9 +7,6 @@ import logging
 import re
 from zoneinfo import ZoneInfo
 
-from homeassistant.components.recorder.statistics import async_add_external_statistics, valid_statistic_id
-from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
-from homeassistant.const import UnitOfEnergy
 from homeassistant.components.recorder import get_instance
 
 from .api import WiFiTICApiError
@@ -118,108 +115,6 @@ async def _fetch_days(api, start: date, end: date):
         day += timedelta(days=1)
     return points, loaded
 
-
-async def import_history(hass, api, entry_id: str, start: date, end: date):
-    """Safely replace a selected range and automatically rebuild later sums.
-
-    When the user reimports old days, fetch all intervening days through the
-    last existing statistic, recomputing a continuous sum from the preceding
-    Recorder value. Abort before writes if any source day cannot be fetched.
-    """
-    if start > end:
-        raise ValueError("start_date must not be after end_date")
-    if end >= datetime.now(LOCAL_TZ).date():
-        raise ValueError("Only completed days can be imported")
-    if (end - start).days > 366:
-        raise ValueError("Import a maximum of 367 days per request")
-
-    requested_end = end
-    points, loaded = await _fetch_days(api, start, end)
-
-    # Discover existing later statistics for each series. If a series extends
-    # beyond the selected period, rebuild all the intervening days as well.
-    # This avoids changing earlier sums while leaving later sums at old offsets.
-    now = datetime.now(timezone.utc) + timedelta(hours=1)
-    expanded_end = end
-    for name, samples in points.items():
-        hours = _hourly_energy(samples)
-        if not hours:
-            continue
-        sid = _statistic_id(entry_id, name)
-        if not valid_statistic_id(sid):
-            raise ValueError(f"Invalid statistic ID: {sid}")
-        later = await _existing_sums(
-            hass, sid, max(hours) + timedelta(hours=1), now
-        )
-        if later:
-            last = max(_row_start(row) for row in later)
-            expanded_end = max(expanded_end, last.astimezone(LOCAL_TZ).date())
-
-    if expanded_end >= datetime.now(LOCAL_TZ).date():
-        raise ValueError("Existing statistics extend into today; cannot safely rebuild")
-    if (expanded_end - start).days > 366:
-        raise ValueError("Rebuilding the existing range would exceed 367 days")
-    if expanded_end > end:
-        _LOGGER.info(
-            "WiFiTIC reimport %s..%s: extending to %s to preserve Recorder sums",
-            start, requested_end, expanded_end,
-        )
-        end = expanded_end
-        points, loaded = await _fetch_days(api, start, end)
-
-    # Prepare every series before the first write. Avoid partial changes on
-    # validation or Recorder read failures.
-    prepared = []
-    for name, samples in points.items():
-        hours = _hourly_energy(samples)
-        if not hours:
-            continue
-        sid = _statistic_id(entry_id, name)
-        if not valid_statistic_id(sid):
-            raise ValueError(f"Invalid statistic ID: {sid}")
-        first_hour, last_hour = min(hours), max(hours)
-        later = await _existing_sums(hass, sid, last_hour + timedelta(hours=1), now)
-        if later:
-            raise ValueError(
-                f"{sid}: later statistics remain after {last_hour.isoformat()}; "
-                "import cancelled without changes"
-            )
-        earlier = await _existing_sums(
-            hass, sid, first_hour - timedelta(days=3660), first_hour
-        )
-        prior = [row for row in earlier if row.get("sum") is not None
-                 and _row_start(row) < first_hour]
-        prior.sort(key=_row_start)
-        total = float(prior[-1]["sum"]) if prior else 0.0
-        rows = []
-        for hour, energy in sorted(hours.items()):
-            total += energy
-            rows.append(StatisticData(start=hour, state=energy, sum=total))
-        meta = StatisticMetaData(
-            has_mean=False, has_sum=True, name=f"WiFiTIC {name}",
-            source="wifitic", statistic_id=sid,
-            unit_class="energy", unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        )
-        prepared.append((name, sid, meta, rows))
-
-    imported = 0
-    statistic_ids = {}
-    for name, sid, meta, rows in prepared:
-        async_add_external_statistics(hass, meta, rows)
-        statistic_ids[name] = sid
-        imported += len(rows)
-    return {
-        "days_loaded": loaded,
-        "days_failed": [],
-        "series": len(statistic_ids),
-        "hours_imported": imported,
-        "statistic_ids": statistic_ids,
-        "requested_end_date": requested_end.isoformat(),
-        "effective_end_date": end.isoformat(),
-        "range_extended": end > requested_end,
-        "production_series": {k: v for k, v in statistic_ids.items()
-                              if "production" in k.casefold()},
-    }
 
 # REST labels are deliberately mapped by name, never by series position.
 def _normalize_label(name: str) -> str:
