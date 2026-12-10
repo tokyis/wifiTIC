@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- **Puissance soutirée mesurée** (W) et **facteur de puissance**, calculés à partir de la progression de l'index d'énergie sur 2 minutes, en complément de la puissance estimée (`VA × 0,95`).
 - **Utilisation de la puissance souscrite** (%) sur les compteurs triphasés : charge de la phase la plus chargée par rapport à sa part de l'abonnement, avec la zone (normale, dépassement toléré jusqu'à 130 %, coupure possible au-delà). Activé par défaut.
 - **Déséquilibre entre phases** (%) sur les compteurs triphasés : écart maximal d'une phase à la moyenne, calculé sur la puissance apparente, ou sur l'intensité en mode historique (attribut `basis`). Activé par défaut.
 - **Capteurs par phase** sur les compteurs triphasés : puissance apparente, intensité et tension de chaque phase, selon ce que le compteur transmet (intensité seule en mode historique). Ils sont créés désactivés : les activer dans les paramètres de l'entité pour suivre l'équilibre des phases.
