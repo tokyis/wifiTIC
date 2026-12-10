@@ -222,8 +222,19 @@ async def import_history(hass, api, entry_id: str, start: date, end: date):
 # REST labels are deliberately mapped by name, never by series position.
 # The last two labels are retained for backwards compatibility with old
 # Zen Flex entity IDs ("pointe").
+def _normalize_label(name: str) -> str:
+    """Lowercase ASCII words: "Heures creuses sobriété" -> "heures creuses sobriete".
+
+    Accents are removed first; otherwise the non-alphanumeric pass would turn
+    "é" into a space before it could become "e".
+    """
+    import unicodedata
+    stripped = "".join(ch for ch in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", " ", stripped).strip()
+
+
 def _native_target_key(name: str) -> str | None:
-    normalized = re.sub(r"[^a-z0-9]+", " ", name.casefold()).strip()
+    normalized = _normalize_label(name)
     aliases = {
         "heures creuses jour normal": "index_1",
         "heures pleines jour normal": "index_2",
@@ -233,8 +244,6 @@ def _native_target_key(name: str) -> str | None:
         "heures pleines pointe": "index_4",
         "production": "production_index",
     }
-    import unicodedata
-    normalized = "".join(ch for ch in unicodedata.normalize("NFKD", normalized) if not unicodedata.combining(ch))
     return aliases.get(normalized)
 
 

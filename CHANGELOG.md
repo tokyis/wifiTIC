@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- Fusion de l'historique : les libellés accentués (« sobriété ») sont reconnus ; seuls les anciens libellés « pointe » l'étaient.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
 - Les capteurs d'énergie du jour utilisent la classe d'état `total_increasing` : la remise à zéro de minuit n'est plus enregistrée comme une énergie négative dans les statistiques long terme.
