@@ -14,6 +14,7 @@ from custom_components.wifitic.phases import (
     is_three_phase,
     max_current,
     mean_voltage,
+    phase_imbalance,
     phase_values,
     total_apparent_power,
 )
@@ -177,3 +178,45 @@ async def test_phase_sensors_added_from_mqtt(
     await hass.async_block_till_done()
     assert all(phase_entity_id(hass, init_integration, key) for key in PHASE_KEYS)
     assert hass.states.get(phase_entity_id(hass, init_integration, "apparent_power_l3")).state == "586"
+
+
+# ------------------------------------------------------------- imbalance
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (TRI_STANDARD, 21.9),  # power 404/561/586 VA: mean 517, L1 is 113 VA below
+        (TRI_HISTORIC, 28.6),  # current 2/3/2 A: whole amperes, coarse
+        ({"counter": {"type": 2}, "consumption": {"phases": [{"app": 500}] * 3}}, 0),
+        ({"counter": {"type": 2}, "consumption": {"phases": [{"app": 0}] * 3}}, 0),
+        (MONO_STANDARD, None),
+    ],
+    ids=["power", "current", "balanced", "no-load", "single-phase"],
+)
+def test_phase_imbalance(data, expected) -> None:
+    assert phase_imbalance(data) == expected
+
+
+@pytest.mark.parametrize(
+    ("rest_teleinfo", "value", "basis"),
+    [(TRI_STANDARD, "21.9", "apparent_power"), (TRI_HISTORIC, "28.6", "current")],
+    ids=["standard", "historic"],
+)
+async def test_imbalance_sensor(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict, value: str, basis: str
+) -> None:
+    """Enabled by default on three-phase meters, with the measure it used."""
+    await publish(hass, rest_teleinfo)
+    state = hass.states.get(phase_entity_id(hass, init_integration, "phase_imbalance"))
+    assert state.state == value
+    assert state.attributes["basis"] == basis
+    assert state.attributes["unit_of_measurement"] == "%"
+
+
+@pytest.mark.parametrize("rest_teleinfo", [MONO_STANDARD])
+async def test_no_imbalance_sensor_on_single_phase(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict
+) -> None:
+    await publish(hass, MONO_STANDARD)
+    assert phase_entity_id(hass, init_integration, "phase_imbalance") is None

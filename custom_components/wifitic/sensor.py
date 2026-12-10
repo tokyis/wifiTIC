@@ -7,12 +7,12 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.core import callback
 from typing import Callable, Any
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
-from homeassistant.const import UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower
+from homeassistant.const import PERCENTAGE, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .entity import WiFiTICEntity
 from .const import DATA_MQTT, DATA_COORDINATOR
-from .phases import is_three_phase, max_current, mean_voltage, phase_count, phase_value, total_apparent_power
+from .phases import imbalance_basis, is_three_phase, max_current, mean_voltage, phase_count, phase_imbalance, phase_value, total_apparent_power
 
 @dataclass(frozen=True)
 class Desc:
@@ -88,12 +88,17 @@ def phase_descs(data) -> list[Desc]:
                     lambda data, field=field, index=index: phase_value(data, field, index),
                     unit, device_class, SensorStateClass.MEASUREMENT, enabled_default=False,
                 ))
+    # One summary value, enabled by default, for users who will not look at
+    # each phase.
+    if imbalance_basis(data) is not None:
+        descs.append(Desc("phase_imbalance", "Déséquilibre entre phases", phase_imbalance,
+                          PERCENTAGE, None, SensorStateClass.MEASUREMENT))
     return descs
 
 
 def is_mqtt_only(key: str) -> bool:
     """Live values read from MQTT only, never from the 5-minute REST poll."""
-    return key in MQTT_ONLY_KEYS or key.startswith("index_") or PHASE_KEY.search(key) is not None
+    return key in MQTT_ONLY_KEYS or key.startswith("index_") or key == "phase_imbalance" or PHASE_KEY.search(key) is not None
 
 
 DESCS = [
@@ -184,6 +189,7 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
             "tic_state": "mdi:check-network-outline",
             "subscribed_power": "mdi:home-lightning-bolt-outline",
             "cutoff_power": "mdi:alert-outline",
+            "phase_imbalance": "mdi:scale-unbalanced",
         }
         return icons.get(PHASE_KEY.sub("", self.d.key))
 
@@ -193,6 +199,9 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
             value = self.native_value
             return {"raw_supplier_code": value, "linky_tic_field": "NJOURF" if self.d.key == "supplier_today" else "NJOURF+1", "interpretation": f"Profil {value}" if value is not None else "Profil indisponible"}
         attributes = {}
+        if self.d.key == "phase_imbalance":
+            basis = imbalance_basis(self._mqtt.data)
+            attributes["basis"] = {"app": "apparent_power", "iinst": "current"}.get(basis)
         if self.d.key == "estimated_import_power":
             attributes |= {"estimated_power_factor": 0.95, "estimated": True}
         if self.d.key in PHASE_AGGREGATION and is_three_phase(self._mqtt.data):

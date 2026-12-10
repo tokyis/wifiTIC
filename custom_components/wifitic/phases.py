@@ -92,3 +92,34 @@ def mean_voltage(data: Any) -> int | float | None:
 
 def _round(value: float) -> int | float:
     return int(value) if float(value).is_integer() else round(value, 1)
+
+
+def imbalance_basis(data: Any) -> str | None:
+    """Field used to measure imbalance: per-phase power if sent, else current.
+
+    Current comes in whole amperes, so at low load it is a coarse measure:
+    2 A against 3 A already reads as a large imbalance.
+    """
+    if not is_three_phase(data):
+        return None
+    for field in ("app", "iinst"):
+        values = phase_values(data, field)
+        if values and len(values) > 1:
+            return field
+    return None
+
+
+def phase_imbalance(data: Any) -> int | float | None:
+    """Largest deviation of a phase from the mean, in % of the mean.
+
+    The common definition of phase imbalance (NEMA, for voltage; also used
+    for load). 0 means a perfectly balanced load.
+    """
+    field = imbalance_basis(data)
+    if field is None:
+        return None
+    values = phase_values(data, field)
+    mean = sum(values) / len(values)
+    if mean == 0:
+        return 0
+    return _round(max(abs(value - mean) for value in values) / mean * 100)
