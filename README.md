@@ -269,10 +269,10 @@ Pour l'importation des données historiques, consulter la rubrique **🕰️ Imp
 
 | Capteur | Source | Unité / particularité |
 | --- | --- | --- |
-| Puissance apparente soutirée | MQTT `consumption.phases[0].app` | VA |
+| Puissance apparente soutirée | MQTT `consumption.phases[].app` (ou `consumption.papp_g`) | VA ; triphasé : somme des phases |
 | Puissance soutirée du réseau (estimée) | MQTT, calcul à partir de la puissance apparente | W ; facteur estimé **0,95** |
-| Intensité instantanée | MQTT `consumption.phases[0].iinst` | A |
-| Tension réseau | MQTT `counter.phases[0].voltage` | V |
+| Intensité instantanée | MQTT `consumption.phases[].iinst` | A ; triphasé : phase la plus chargée |
+| Tension réseau | MQTT `counter.phases[].voltage` | V ; triphasé : moyenne des phases (mode standard uniquement) |
 | Puissance injectée sur le réseau | MQTT `production.pprod` | W |
 | Index énergie injectée au réseau | MQTT `production.counter` | Wh, cumul croissant |
 | Index énergie soutirée – *nom de période* | MQTT `consumption.counters[n].value` | Wh, un capteur par index |
@@ -282,6 +282,29 @@ Pour l'importation des données historiques, consulter la rubrique **🕰️ Imp
 La puissance soutirée en watts est **une estimation** (`VA × 0,95`) et non une mesure directe de puissance active. Les deux capteurs d'énergie quotidienne restaurent leur état après redémarrage et gèrent le changement de jour.
 
 Les index cumulés sont compatibles avec les statistiques longue durée de Home Assistant (`device_class: energy`, `state_class: total_increasing`). Ils sont utilisables dans le tableau de bord **Énergie**.
+
+### Compteurs triphasés
+
+Sur un compteur triphasé (`counter.type` = 2), les capteurs ci-dessus couvrent **les trois phases** et portent un attribut `phase_aggregation` (`sum`, `max` ou `mean`) qui indique comment les phases sont combinées :
+
+- **Puissance apparente** : somme des trois phases, ou total transmis par le compteur (`papp_g`) en mode historique, qui ne fournit pas la puissance par phase.
+- **Intensité** : intensité de la **phase la plus chargée**. C'est elle qui atteint en premier la limite de la phase et fait déclencher le disjoncteur. Une moyenne masquerait une phase surchargée.
+- **Tension** : moyenne des trois phases.
+
+Pour un compteur monophasé, ces valeurs sont celles de l'unique phase.
+
+L'intégration ajoute aussi, pour les compteurs triphasés uniquement :
+
+| Capteur | Source | Particularité |
+| --- | --- | --- |
+| Déséquilibre entre phases | Calcul | %, écart maximal d'une phase à la moyenne ; activé par défaut |
+| Puissance apparente phase 1 à 3 | MQTT `consumption.phases[n].app` | VA ; mode standard uniquement ; désactivés par défaut |
+| Intensité phase 1 à 3 | MQTT `consumption.phases[n].iinst` | A ; désactivés par défaut |
+| Tension phase 1 à 3 | MQTT `counter.phases[n].voltage` | V ; mode standard uniquement ; désactivés par défaut |
+
+Le **déséquilibre** est calculé sur la puissance apparente par phase quand le compteur la transmet (mode standard), sinon sur l'intensité (mode historique), ce qu'indique l'attribut `basis`. L'intensité étant transmise en ampères entiers, ce calcul est grossier à faible charge : 2 A contre 3 A donne déjà un écart important.
+
+Les capteurs par phase sont **désactivés par défaut** car ils sont mis à jour environ chaque seconde : les activer dans **Paramètres → Appareils et services → WiFiTIC → Entités** pour suivre l'équilibre des phases.
 
 ### Contrat et période courante
 
