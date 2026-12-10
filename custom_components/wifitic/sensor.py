@@ -261,9 +261,12 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
                     self._total = max(0, int(float(old.state)))
                     self._has_sample = self._last_index is not None
                 else:
+                    # Restored from an earlier day: the old baseline would put
+                    # the energy used while HA was stopped into today's total.
                     self._day = date.today().isoformat()
                     self._total = 0
                     self._has_sample = False
+                    self._last_index = None
             except (ValueError, TypeError):
                 self._last_index = None
         self.async_on_remove(self._mqtt.add_listener(self._on_mqtt))
