@@ -179,14 +179,24 @@ class ContractRESTSensor(RESTSensor):
 
 
 def consumption_total(data: dict):
-    """Total of all four tariff indexes, in Wh; never assume missing indexes are zero."""
-    counters = path("consumption", "counters")(data)
-    if not isinstance(counters, list) or len(counters) < 4:
+    """Total of all tariff indexes, in Wh; never assume missing indexes are zero.
+
+    The number of indexes depends on the contract (1 for Base, 2 for HP/HC,
+    4 for Zen Flex, 6 for Tempo...). An invalid index invalidates the total.
+    """
+    counters = consumption_counters(data)
+    if not counters:
         return None
     try:
         return sum(int(item["value"]) for item in counters)
     except (TypeError, ValueError, KeyError):
         return None
+
+
+def consumption_counters(data: dict):
+    """Tariff index list from a teleinfo payload, or None."""
+    counters = path("consumption", "counters")(data)
+    return counters if isinstance(counters, list) else None
 
 
 class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
