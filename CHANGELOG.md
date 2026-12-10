@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- Un capteur d'index est créé par période du contrat (un seul en Base) au lieu de quatre au minimum. Les capteurs d'index inutilisés déjà créés apparaissent comme « non fournis » : ils peuvent être supprimés depuis les paramètres de l'entité.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
 - Les capteurs d'énergie du jour utilisent la classe d'état `total_increasing` : la remise à zéro de minuit n'est plus enregistrée comme une énergie négative dans les statistiques long terme.
