@@ -11,6 +11,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .entity import WiFiTICEntity
 from .const import DATA_MQTT, DATA_COORDINATOR
+from .phases import is_three_phase, max_current, mean_voltage, total_apparent_power
 
 @dataclass(frozen=True)
 class Desc:
@@ -55,11 +56,17 @@ def tariff_icon(period):
 
 MQTT_ONLY_KEYS = frozenset({"apparent_power", "estimated_import_power", "current", "voltage", "injected_power", "production_index", "consumption_today", "production_today", "tariff_period", "supplier_today", "supplier_tomorrow"})
 
+# How each combined sensor merges phases; shown as a fixed attribute on
+# three-phase meters so the value is not mistaken for a single phase.
+PHASE_AGGREGATION = {"apparent_power": "sum", "estimated_import_power": "sum", "current": "max", "voltage": "mean"}
+
 DESCS = [
- Desc("apparent_power","Puissance apparente soutirée",path("consumption","phases",0,"app"),"VA",SensorDeviceClass.APPARENT_POWER,SensorStateClass.MEASUREMENT),
- Desc("estimated_import_power","Puissance soutirée du réseau (estimée)",lambda data: round(value * 0.95) if (value := path("consumption","phases",0,"app")(data)) is not None else None,UnitOfPower.WATT,SensorDeviceClass.POWER,SensorStateClass.MEASUREMENT),
- Desc("current","Intensité instantanée",path("consumption","phases",0,"iinst"),UnitOfElectricCurrent.AMPERE,SensorDeviceClass.CURRENT,SensorStateClass.MEASUREMENT),
- Desc("voltage","Tension réseau",path("counter","phases",0,"voltage"),UnitOfElectricPotential.VOLT,SensorDeviceClass.VOLTAGE,SensorStateClass.MEASUREMENT),
+ # On a three-phase meter these combine all phases (see phases.py); with a
+ # single phase they are that phase's value, as before.
+ Desc("apparent_power","Puissance apparente soutirée",total_apparent_power,"VA",SensorDeviceClass.APPARENT_POWER,SensorStateClass.MEASUREMENT),
+ Desc("estimated_import_power","Puissance soutirée du réseau (estimée)",lambda data: round(value * 0.95) if (value := total_apparent_power(data)) is not None else None,UnitOfPower.WATT,SensorDeviceClass.POWER,SensorStateClass.MEASUREMENT),
+ Desc("current","Intensité instantanée",max_current,UnitOfElectricCurrent.AMPERE,SensorDeviceClass.CURRENT,SensorStateClass.MEASUREMENT),
+ Desc("voltage","Tension réseau",mean_voltage,UnitOfElectricPotential.VOLT,SensorDeviceClass.VOLTAGE,SensorStateClass.MEASUREMENT),
  Desc("injected_power","Puissance injectée sur le réseau",path("production","pprod"),UnitOfPower.WATT,SensorDeviceClass.POWER,SensorStateClass.MEASUREMENT),
  Desc("production_index","Index énergie injectée au réseau",path("production","counter"),UnitOfEnergy.WATT_HOUR,SensorDeviceClass.ENERGY,SensorStateClass.TOTAL_INCREASING),
  Desc("tariff_period","Période tarifaire",path("consumption","runningPeriod")),
@@ -120,9 +127,12 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
         if self.d.key in ("supplier_today", "supplier_tomorrow"):
             value = self.native_value
             return {"raw_supplier_code": value, "linky_tic_field": "NJOURF" if self.d.key == "supplier_today" else "NJOURF+1", "interpretation": f"Profil {value}" if value is not None else "Profil indisponible"}
+        attributes = {}
         if self.d.key == "estimated_import_power":
-            return {"estimated_power_factor": 0.95, "estimated": True}
-        return None
+            attributes |= {"estimated_power_factor": 0.95, "estimated": True}
+        if self.d.key in PHASE_AGGREGATION and is_three_phase(self._mqtt.data):
+            attributes["phase_aggregation"] = PHASE_AGGREGATION[self.d.key]
+        return attributes or None
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()

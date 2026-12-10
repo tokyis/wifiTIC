@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- **Compteurs triphasés** : la puissance apparente, la puissance soutirée estimée, l'intensité et la tension couvrent désormais les trois phases (somme des puissances, intensité de la phase la plus chargée, tension moyenne) au lieu de la seule phase 1. Rien ne change pour un compteur monophasé.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
 - Les capteurs d'énergie du jour utilisent la classe d'état `total_increasing` : la remise à zéro de minuit n'est plus enregistrée comme une énergie négative dans les statistiques long terme.
