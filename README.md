@@ -312,6 +312,10 @@ Les profils fournisseur sont exposés sous leur **code brut** : ils ne constitue
 
 Les relais lisent `consumption.relay.r1` à `r8`. Leur état est informatif : le bouton d'actualisation ne commande pas les relais.
 
+### Diagnostics à joindre à un signalement
+
+Le menu de l'intégration propose **Télécharger les diagnostics** : un fichier avec les données REST et MQTT reçues, utile pour signaler un problème. Les mots de passe (API REST et broker MQTT), les adresses réseau et le numéro du compteur y sont masqués.
+
 ### Provenance des données
 
 | API / sujet | Utilisation |

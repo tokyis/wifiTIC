@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- **Diagnostics** téléchargeables depuis le menu de l'intégration, avec les données REST et MQTT reçues ; mots de passe, adresses réseau et numéro du compteur masqués.
 - **Reconfigurer** : l'adresse, les identifiants REST et le topic MQTT peuvent être modifiés sans supprimer l'intégration ; les entités et leur historique sont conservés.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
