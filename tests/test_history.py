@@ -181,3 +181,20 @@ async def test_rejected_import_shifts_no_sums(hass: HomeAssistant, base_meter: M
             blocking=True, return_response=True,
         )
     adjust.assert_not_called()
+
+
+CUSTOM_CONTRACT = {"name": "Contrat personnalisé", "periods": [f"Index {n}" for n in range(1, 11)]}
+
+
+@pytest.mark.parametrize("rest_periods", [CUSTOM_CONTRACT])
+@pytest.mark.freeze_time("2026-12-10T12:00:00+01:00")
+async def test_preview_lists_every_index_sensor(
+    hass: HomeAssistant, base_meter: MockConfigEntry, rest_periods: dict
+) -> None:
+    """A custom contract has up to 10 indexes; the preview used to stop at 6."""
+    response = await hass.services.async_call(
+        DOMAIN, "preview_history", {"start_date": HISTORY_DAY, "end_date": HISTORY_DAY},
+        blocking=True, return_response=True,
+    )
+    listed = {item["unique_id"].removeprefix(f"{base_meter.entry_id}_") for item in response["available_mqtt_entities"]}
+    assert {f"index_{n}" for n in range(1, 11)} <= listed

@@ -421,9 +421,9 @@ async def preview_history(hass, api, entry_id: str, start: date, end: date):
     for entity in er.async_entries_for_config_entry(registry, entry_id):
         if entity.domain != "sensor":
             continue
-        matched_key = next((key for key in ("production_index", *(f"index_{i}" for i in range(1, 7)))
-                            if entity.unique_id == f"{entry_id}_{key}"), None)
-        if matched_key is None:
+        # Any number of index sensors: custom contracts have up to 10.
+        matched_key = entity.unique_id.removeprefix(f"{entry_id}_")
+        if not (matched_key == "production_index" or re.fullmatch(r"index_\d+", matched_key)):
             continue
         state = hass.states.get(entity.entity_id)
         item = {
