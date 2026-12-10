@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.wifitic.const import DOMAIN
 from custom_components.wifitic.phases import (
     is_three_phase,
     max_current,
@@ -105,3 +107,73 @@ async def test_combined_sensors(
             assert "phase_aggregation" in state.attributes, key
         else:
             assert "phase_aggregation" not in state.attributes, key
+
+
+# ---------------------------------------------------------- per-phase sensors
+
+PHASE_KEYS = [f"{prefix}_l{n}" for prefix in ("apparent_power", "current", "voltage") for n in (1, 2, 3)]
+
+
+def phase_entity_id(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> str | None:
+    return er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_phase_sensors_three_phase_standard(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Standard mode: power, current and voltage for each phase."""
+    await publish(hass, TRI_STANDARD)
+    values = {key: hass.states.get(phase_entity_id(hass, init_integration, key)).state for key in PHASE_KEYS}
+    assert values == {
+        "apparent_power_l1": "404", "apparent_power_l2": "561", "apparent_power_l3": "586",
+        "current_l1": "2", "current_l2": "2", "current_l3": "3",
+        "voltage_l1": "232", "voltage_l2": "227", "voltage_l3": "229",
+    }
+
+
+async def test_phase_sensors_disabled_by_default(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """They update every second: created, but only recorded once enabled."""
+    registry = er.async_get(hass)
+    for key in PHASE_KEYS:
+        entry = registry.async_get(phase_entity_id(hass, init_integration, key))
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION, key
+
+
+@pytest.mark.parametrize("rest_teleinfo", [TRI_HISTORIC])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_phase_sensors_three_phase_historic(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict
+) -> None:
+    """Historic mode sends per-phase current only: no power or voltage entities."""
+    await publish(hass, TRI_HISTORIC)
+    created = {key for key in PHASE_KEYS if phase_entity_id(hass, init_integration, key)}
+    assert created == {"current_l1", "current_l2", "current_l3"}
+    assert hass.states.get(phase_entity_id(hass, init_integration, "current_l2")).state == "3"
+
+
+@pytest.mark.parametrize("rest_teleinfo", [MONO_STANDARD])
+async def test_no_phase_sensors_on_single_phase(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict
+) -> None:
+    await publish(hass, MONO_STANDARD)
+    assert not [key for key in PHASE_KEYS if phase_entity_id(hass, init_integration, key)]
+
+
+REST_WITHOUT_PHASES = {**TRI_STANDARD, "counter": {"state": "ok", "id": "000000000000"}, "consumption": {}}
+
+
+@pytest.mark.parametrize("rest_teleinfo", [REST_WITHOUT_PHASES])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_phase_sensors_added_from_mqtt(
+    hass: HomeAssistant, init_integration: MockConfigEntry, rest_teleinfo: dict
+) -> None:
+    """If REST did not reveal the meter type, the first MQTT message does."""
+    assert not [key for key in PHASE_KEYS if phase_entity_id(hass, init_integration, key)]
+
+    await publish(hass, TRI_STANDARD)
+    await hass.async_block_till_done()
+    assert all(phase_entity_id(hass, init_integration, key) for key in PHASE_KEYS)
+    assert hass.states.get(phase_entity_id(hass, init_integration, "apparent_power_l3")).state == "586"

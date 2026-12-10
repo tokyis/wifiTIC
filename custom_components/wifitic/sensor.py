@@ -1,5 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass
+import re
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.event import async_track_time_change
@@ -11,11 +12,11 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .entity import WiFiTICEntity
 from .const import DATA_MQTT, DATA_COORDINATOR
-from .phases import is_three_phase, max_current, mean_voltage, total_apparent_power
+from .phases import is_three_phase, max_current, mean_voltage, phase_count, phase_value, total_apparent_power
 
 @dataclass(frozen=True)
 class Desc:
-    key: str; name: str; fn: Callable[[dict], Any]; unit: str | None = None; device_class: SensorDeviceClass | None = None; state_class: SensorStateClass | None = None; category: EntityCategory | None = None
+    key: str; name: str; fn: Callable[[dict], Any]; unit: str | None = None; device_class: SensorDeviceClass | None = None; state_class: SensorStateClass | None = None; category: EntityCategory | None = None; enabled_default: bool = True
 
 def path(*parts):
     def get(data):
@@ -60,6 +61,41 @@ MQTT_ONLY_KEYS = frozenset({"apparent_power", "estimated_import_power", "current
 # three-phase meters so the value is not mistaken for a single phase.
 PHASE_AGGREGATION = {"apparent_power": "sum", "estimated_import_power": "sum", "current": "max", "voltage": "mean"}
 
+# Per-phase sensors: (key prefix, payload field, name, unit, device class).
+PHASE_FIELDS = (
+    ("apparent_power", "app", "Puissance apparente phase {n}", "VA", SensorDeviceClass.APPARENT_POWER),
+    ("current", "iinst", "Intensité phase {n}", UnitOfElectricCurrent.AMPERE, SensorDeviceClass.CURRENT),
+    ("voltage", "voltage", "Tension phase {n}", UnitOfElectricPotential.VOLT, SensorDeviceClass.VOLTAGE),
+)
+PHASE_KEY = re.compile(r"_l[1-3]$")
+
+
+def phase_descs(data) -> list[Desc]:
+    """Per-phase sensors a three-phase payload can feed; none for single-phase.
+
+    A field the meter does not send (per-phase power and voltage in historic
+    mode) gets no entity. They update about every second, so they are
+    disabled by default: users who diagnose phases enable them.
+    """
+    if not is_three_phase(data):
+        return []
+    descs = []
+    for index in range(phase_count(data)):
+        for prefix, field, name, unit, device_class in PHASE_FIELDS:
+            if phase_value(data, field, index) is not None:
+                descs.append(Desc(
+                    f"{prefix}_l{index + 1}", name.format(n=index + 1),
+                    lambda data, field=field, index=index: phase_value(data, field, index),
+                    unit, device_class, SensorStateClass.MEASUREMENT, enabled_default=False,
+                ))
+    return descs
+
+
+def is_mqtt_only(key: str) -> bool:
+    """Live values read from MQTT only, never from the 5-minute REST poll."""
+    return key in MQTT_ONLY_KEYS or key.startswith("index_") or PHASE_KEY.search(key) is not None
+
+
 DESCS = [
  # On a three-phase meter these combine all phases (see phases.py); with a
  # single phase they are that phase's value, as before.
@@ -80,6 +116,9 @@ DESCS = [
 async def async_setup_entry(hass, entry, async_add_entities):
     store=hass.data["wifitic"][entry.entry_id]; mqtt=store[DATA_MQTT]; coord=store[DATA_COORDINATOR]
     entities=[MQTTSensor(entry,mqtt,coord,d) for d in DESCS]
+    phases=PhaseSensors(entry,mqtt,coord,async_add_entities)
+    entities += phases.new_entities((coord.data or {}).get("teleinfo") or {}) + phases.new_entities(mqtt.data)
+    entry.async_on_unload(mqtt.add_listener(phases.on_mqtt))
     periods=(coord.data or {}).get("periods",{}).get("periods",[])
     count=max(4, len(periods), len(mqtt.data.get("consumption",{}).get("counters",[])))
     for i in range(count): entities.append(IndexSensor(entry,mqtt,coord,i,periods[i] if i < len(periods) else f"Index {i+1}"))
@@ -88,19 +127,45 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities += [RESTSensor(entry,mqtt,coord,"crc_ok","Trames TIC valides",lambda d:d.get("debug",{}).get("crcOk"),True), RESTSensor(entry,mqtt,coord,"crc_error","Erreurs de transmission TIC (CRC)",lambda d:d.get("debug",{}).get("crcError"),True)]
     async_add_entities(entities)
 
+class PhaseSensors:
+    """Create per-phase sensors once a payload shows a three-phase meter.
+
+    REST usually tells at setup; if it did not (REST down, older firmware),
+    the first three-phase MQTT message adds them.
+    """
+
+    def __init__(self, entry, mqtt, coord, async_add_entities):
+        self._entry, self._mqtt, self._coord = entry, mqtt, coord
+        self._add = async_add_entities
+        self._known: set[str] = set()
+
+    def new_entities(self, data) -> list:
+        entities = []
+        for desc in phase_descs(data):
+            if desc.key not in self._known:
+                self._known.add(desc.key)
+                entities.append(MQTTSensor(self._entry, self._mqtt, self._coord, desc))
+        return entities
+
+    @callback
+    def on_mqtt(self):
+        if entities := self.new_entities(self._mqtt.data):
+            self._add(entities)
+
+
 class MQTTSensor(WiFiTICEntity, SensorEntity):
     def __init__(self,entry,mqtt,coord,desc):
-        WiFiTICEntity.__init__(self,entry,mqtt); self.coord=coord; self.d=desc; self._attr_unique_id=f"{entry.entry_id}_{desc.key}"; self._attr_name=desc.name; self._attr_native_unit_of_measurement=desc.unit; self._attr_device_class=desc.device_class; self._attr_state_class=desc.state_class
+        WiFiTICEntity.__init__(self,entry,mqtt); self.coord=coord; self.d=desc; self._attr_unique_id=f"{entry.entry_id}_{desc.key}"; self._attr_name=desc.name; self._attr_native_unit_of_measurement=desc.unit; self._attr_device_class=desc.device_class; self._attr_state_class=desc.state_class; self._attr_entity_registry_enabled_default=desc.enabled_default
     @property
     def available(self):
-        if self.d.key in MQTT_ONLY_KEYS or self.d.key.startswith("index_"):
+        if is_mqtt_only(self.d.key):
             return self._mqtt.online is not False and self.d.fn(self._mqtt.data) is not None
         return self.coord.last_update_success and (self.d.fn(self._mqtt.data) is not None or self.d.fn((self.coord.data or {}).get("teleinfo") or {}) is not None)
 
     @property
     def native_value(self):
         value = self.d.fn(self._mqtt.data)
-        if value is not None or self.d.key in MQTT_ONLY_KEYS or self.d.key.startswith("index_"):
+        if value is not None or is_mqtt_only(self.d.key):
             return value
         return self.d.fn((self.coord.data or {}).get("teleinfo") or {})
     @property
@@ -120,7 +185,7 @@ class MQTTSensor(WiFiTICEntity, SensorEntity):
             "subscribed_power": "mdi:home-lightning-bolt-outline",
             "cutoff_power": "mdi:alert-outline",
         }
-        return icons.get(self.d.key)
+        return icons.get(PHASE_KEY.sub("", self.d.key))
 
     @property
     def extra_state_attributes(self):

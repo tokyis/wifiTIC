@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- **Capteurs par phase** sur les compteurs triphasés : puissance apparente, intensité et tension de chaque phase, selon ce que le compteur transmet (intensité seule en mode historique). Ils sont créés désactivés : les activer dans les paramètres de l'entité pour suivre l'équilibre des phases.
 - **Compteurs triphasés** : la puissance apparente, la puissance soutirée estimée, l'intensité et la tension couvrent désormais les trois phases (somme des puissances, intensité de la phase la plus chargée, tension moyenne) au lieu de la seule phase 1. Rien ne change pour un compteur monophasé.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
 - Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
