@@ -3,6 +3,7 @@
 ## Non publiée
 
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
+- Un changement du nombre d'index (changement de contrat) repart d'une nouvelle référence au lieu de compter le saut d'index comme une consommation.
 - Les messages MQTT JSON qui ne sont pas des objets sont ignorés au lieu de provoquer des erreurs.
 - Déclaration de `mqtt` dans `after_dependencies` du manifeste.
 - Ajout d'une suite de tests (`pytest-homeassistant`) et de son exécution en intégration continue.

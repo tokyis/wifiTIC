@@ -76,7 +76,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     periods=(coord.data or {}).get("periods",{}).get("periods",[])
     count=max(4, len(periods), len(mqtt.data.get("consumption",{}).get("counters",[])))
     for i in range(count): entities.append(IndexSensor(entry,mqtt,coord,i,periods[i] if i < len(periods) else f"Index {i+1}"))
-    entities += [MQTTDailySensor(entry,mqtt,"consumption_today","Énergie soutirée aujourd'hui",consumption_total), MQTTDailySensor(entry,mqtt,"production_today","Énergie injectée aujourd'hui",path("production", "counter"))]
+    entities += [MQTTDailySensor(entry,mqtt,"consumption_today","Énergie soutirée aujourd'hui",consumption_total,consumption_counter_count), MQTTDailySensor(entry,mqtt,"production_today","Énergie injectée aujourd'hui",path("production", "counter"))]
     entities += [ContractRESTSensor(entry,mqtt,coord)]
     entities += [RESTSensor(entry,mqtt,coord,"crc_ok","Trames TIC valides",lambda d:d.get("debug",{}).get("crcOk"),True), RESTSensor(entry,mqtt,coord,"crc_error","Erreurs de transmission TIC (CRC)",lambda d:d.get("debug",{}).get("crcError"),True)]
     async_add_entities(entities)
@@ -199,6 +199,12 @@ def consumption_counters(data: dict):
     return counters if isinstance(counters, list) else None
 
 
+def consumption_counter_count(data: dict):
+    """Number of tariff indexes; a change means the total is not comparable."""
+    counters = consumption_counters(data)
+    return len(counters) if counters else None
+
+
 class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
     """Daily MQTT counter delta, restored across HA restarts.
 
@@ -207,7 +213,7 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
     baseline to avoid attributing yesterday's consumption to today.
     """
 
-    def __init__(self, entry, mqtt, key, name, index_fn):
+    def __init__(self, entry, mqtt, key, name, index_fn, shape_fn=None):
         WiFiTICEntity.__init__(self, entry, mqtt)
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_name = name
@@ -215,6 +221,8 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
         self._attr_device_class = SensorDeviceClass.ENERGY
         self._attr_state_class = SensorStateClass.TOTAL
         self._index_fn = index_fn
+        self._shape_fn = shape_fn
+        self._shape = None
         self._total = 0
         self._last_index = None
         self._day = date.today().isoformat()
@@ -278,13 +286,19 @@ class MQTTDailySensor(WiFiTICEntity, RestoreEntity, SensorEntity):
             index = int(value)
         except (TypeError, ValueError):
             return
+        shape = self._shape_fn(self._mqtt.data) if self._shape_fn else None
+        shape_changed = self._shape is not None and shape != self._shape
+        self._shape = shape
         today = date.today().isoformat()
         if self._day != today:
             # No midnight callback (e.g. HA was stopped): avoid carrying
             # unobserved consumption from the previous day into today.
             self._day = today
             self._total = 0
-            self._last_index = index
+        elif shape_changed:
+            # A different set of tariff indexes (contract change) makes the
+            # total incomparable with the baseline: start again from here.
+            pass
         elif self._last_index is not None and index >= self._last_index:
             self._total += index - self._last_index
         self._last_index = index

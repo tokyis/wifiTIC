@@ -39,3 +39,21 @@ async def test_single_index_contract(
 
     await publish(hass, with_counters(mqtt_teleinfo, 43414623))
     assert hass.states.get(daily).state == "500"
+
+
+async def test_index_count_change_starts_new_baseline(
+    hass: HomeAssistant, init_integration: MockConfigEntry, mqtt_teleinfo: dict
+) -> None:
+    """A different set of indexes is not counted as consumption."""
+    daily = entity_id(hass, init_integration, "consumption_today")
+
+    await publish(hass, with_counters(mqtt_teleinfo, 1000))
+    await publish(hass, with_counters(mqtt_teleinfo, 1100))
+    assert hass.states.get(daily).state == "100"
+
+    # Contract change: a second index appears, total jumps by 50 kWh.
+    await publish(hass, with_counters(mqtt_teleinfo, 1100, 50000))
+    assert hass.states.get(daily).state == "100"
+
+    await publish(hass, with_counters(mqtt_teleinfo, 1150, 50000))
+    assert hass.states.get(daily).state == "150"
