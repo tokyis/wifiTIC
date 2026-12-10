@@ -144,16 +144,21 @@ class WiFiTICEnergyCard extends HTMLElement {
     const fallback=DEFAULT_ENTITIES[key];
     if(fallback && states[fallback]) return fallback;
     const names=[FIELD_NAMES[key],...(FIELD_ALIASES[key]||[])].filter(Boolean).map(norm);
-    const candidates=Object.keys(states).filter(id => {
-      const relay=key.startsWith('relay_');
+    const relay=key.startsWith('relay_');
+    const ours=Object.keys(states).filter(id => {
       if(!id.startsWith(relay?'binary_sensor.':'sensor.'))return false;
-      const label=norm(states[id].attributes?.friendly_name);
-      const slug=norm(id.replace(/_/g,' '));
       // Avoid selecting similarly named sensors from unrelated integrations.
-      if(!label.includes('wifitic')&&!slug.includes('wifitic'))return false;
-      return names.some(wanted=>label.includes(wanted)||slug.includes(wanted));
+      return norm(states[id].attributes?.friendly_name).includes('wifitic')||norm(id.replace(/_/g,' ')).includes('wifitic');
     });
-    return candidates.length===1?candidates[0]:(fallback||null);
+    // The full name first, then the shorter aliases: an alias such as
+    // "puissance apparente" also matches "Puissance apparente phase 1-3",
+    // which would make the search ambiguous.
+    for(const wanted of names){
+      const candidates=ours.filter(id=>norm(states[id].attributes?.friendly_name).includes(wanted)||norm(id.replace(/_/g,' ')).includes(wanted));
+      if(candidates.length===1)return candidates[0];
+      if(candidates.length>1)break;
+    }
+    return fallback||null;
   }
   state(key){return this._hass?.states?.[this.entity(key)]||null;}
   value(key){const s=this.state(key);return s&&!['unknown','unavailable'].includes(s.state)?s.state:null;}
