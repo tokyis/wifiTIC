@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from homeassistant.components.recorder.models import StatisticData, StatisticMeanType, StatisticMetaData
-from homeassistant.components.recorder.statistics import async_import_statistics
+from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder.statistics import async_import_statistics, statistics_during_period
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -125,3 +128,56 @@ async def test_merge_dry_run_on_base(hass: HomeAssistant, base_meter: MockConfig
     assert tariff["status"] == "ready"
     # 1000 W from 00:00 to 23:50: the last sample is not extrapolated.
     assert tariff["historical_wh"] == pytest.approx(23_833.33, abs=0.01)
+
+
+@pytest.mark.freeze_time("2026-12-10T12:00:00+01:00")
+async def test_merge_writes_history_before_native_rows(hass: HomeAssistant, base_meter: MockConfigEntry) -> None:
+    """History is inserted before the native rows, whose sums move up by the same energy."""
+    index = entity_id(hass, base_meter, "index_1")
+    await import_native_rows(hass, index, [
+        ("2026-12-09T00:00:00+01:00", 43_400_000, 0),
+        ("2026-12-09T01:00:00+01:00", 43_401_000, 1_000),
+    ])
+
+    response = await hass.services.async_call(
+        DOMAIN, "merge_native_energy_history",
+        {"start_date": HISTORY_DAY, "end_date": HISTORY_DAY, "confirm_write": True},
+        blocking=True, return_response=True,
+    )
+    assert response["written"] is True
+    await async_wait_recording_done(hass)
+
+    rows = (await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, dt_util.parse_datetime("2026-12-07T00:00:00+01:00"),
+        None, {index}, "hour", None, {"state", "sum"},
+    ))[index]
+    sums = {dt_util.as_local(dt_util.utc_from_timestamp(row["start"])).strftime("%d %H:%M"): row["sum"] for row in rows}
+    history_wh = 23_833.33
+    assert len(sums) == 24 + 2
+    assert sums["08 00:00"] == pytest.approx(1_000, abs=0.01)
+    assert sums["08 23:00"] == pytest.approx(history_wh, abs=0.01)
+    # Native rows keep their hourly changes, on top of the merged history.
+    assert sums["09 00:00"] == pytest.approx(history_wh, abs=0.01)
+    assert sums["09 01:00"] == pytest.approx(history_wh + 1_000, abs=0.01)
+
+
+@pytest.mark.freeze_time("2026-12-10T12:00:00+01:00")
+async def test_rejected_import_shifts_no_sums(hass: HomeAssistant, base_meter: MockConfigEntry) -> None:
+    """If the recorder rejects the history, the native sums must stay as they are."""
+    index = entity_id(hass, base_meter, "index_1")
+    await import_native_rows(hass, index, [("2026-12-09T00:00:00+01:00", 43_400_000, 0)])
+
+    with (
+        patch(
+            "homeassistant.components.recorder.statistics.async_import_statistics",
+            side_effect=HomeAssistantError("rejected"),
+        ),
+        patch.object(Recorder, "async_adjust_statistics") as adjust,
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            DOMAIN, "merge_native_energy_history",
+            {"start_date": HISTORY_DAY, "end_date": HISTORY_DAY, "confirm_write": True},
+            blocking=True, return_response=True,
+        )
+    adjust.assert_not_called()

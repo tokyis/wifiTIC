@@ -547,7 +547,7 @@ async def merge_native_consumption_history(hass, api, entry_id: str, start: date
     deliberately independent per tariff and refuses ambiguous boundaries.
     """
     from homeassistant.components.recorder import statistics as rs
-    from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
+    from homeassistant.components.recorder.models import StatisticData, StatisticMeanType, StatisticMetaData
     from homeassistant.helpers import entity_registry as er
     from functools import partial
 
@@ -642,7 +642,9 @@ async def merge_native_consumption_history(hass, api, entry_id: str, start: date
             return meta.get(name, default) if isinstance(meta, dict) else getattr(meta, name, default)
         if attr("source") != "recorder" or not attr("has_sum") or attr("unit_of_measurement") != "Wh":
             raise ValueError(f"{sid}: native metadata incompatible")
-        native_meta = StatisticMetaData(has_mean=False, has_sum=True,
+        # mean_type is required since HA dropped has_mean: without it the
+        # import is rejected.
+        native_meta = StatisticMetaData(mean_type=StatisticMeanType.NONE, has_sum=True,
                          name=attr("name"), source="recorder", statistic_id=sid,
                          unit_class=attr("unit_class"), unit_of_measurement="Wh")
         prepared.append((sid, boundary, total_wh, native_meta, rows))
@@ -662,12 +664,16 @@ async def merge_native_consumption_history(hass, api, entry_id: str, start: date
         return summary
     if not prepared:
         return {**summary, "message": "Nothing to import"}
-    # Queue all native baseline shifts first, then all historical inserts.
+    # Queue every historical insert first, then the native baseline shifts.
+    # async_import_statistics validates its metadata synchronously and raises
+    # before queueing: doing all imports first means a rejected import
+    # cannot leave native sums shifted with no history behind them.
     # Recorder operations are asynchronous and NOT atomic; do not retry until
     # the queued changes have been checked for persistence.
     for sid, boundary, total, meta, rows in prepared:
-        get_instance(hass).async_adjust_statistics(sid, boundary, total, "Wh")
         rs.async_import_statistics(hass, meta, rows)
+    for sid, boundary, total, meta, rows in prepared:
+        get_instance(hass).async_adjust_statistics(sid, boundary, total, "Wh")
     return {**summary, "dry_run": False, "native_modified": "queued",
             "written": True,
             "message": "Native tariff migration queued. Do not repeat until Recorder has processed the queue."}

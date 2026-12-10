@@ -2,6 +2,7 @@
 
 ## Non publiée
 
+- Fusion de l'historique : l'écriture (`confirm_write: true`) échouait sur les versions récentes de Home Assistant (« Statistics metadata must specify mean_type »), après avoir déjà décalé les sommes existantes. L'historique est désormais importé avant tout décalage.
 - Fusion de l'historique pour **tous les contrats** (Base, HP/HC, Tempo…) : les séries sont associées aux index d'après les périodes du contrat (`/rest/teleinfo/periods`). Seul Zen Flex était reconnu. Les jours enregistrés sous un autre contrat sont ignorés.
 - Fusion de l'historique : les libellés accentués (« sobriété ») sont reconnus ; seuls les anciens libellés « pointe » l'étaient.
 - **Énergie soutirée aujourd'hui** fonctionne quel que soit le nombre d'index du contrat (Base, HP/HC, EJP, Zen…) ; elle restait indisponible avec moins de 4 index.
